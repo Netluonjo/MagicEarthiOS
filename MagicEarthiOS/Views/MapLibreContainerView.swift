@@ -79,8 +79,8 @@ struct MapLibreContainerView: UIViewRepresentable {
             if let compositeSource = style.source(withIdentifier: "openmaptiles") {
                 let buildingLayer = MLNFillExtrusionStyleLayer(identifier: "3d-buildings", source: compositeSource)
                 buildingLayer.sourceLayerIdentifier = "building"
-                buildingLayer.fillExtrusionHeight = NSExpression(format: "mgl_coalesce(render_height, 15)")
-                buildingLayer.fillExtrusionBase = NSExpression(format: "mgl_coalesce(render_min_height, 0)")
+                buildingLayer.fillExtrusionHeight = NSExpression(format: "TERNARY(render_height != nil, render_height, 15)")
+                buildingLayer.fillExtrusionBase = NSExpression(format: "TERNARY(render_min_height != nil, render_min_height, 0)")
                 buildingLayer.fillExtrusionColor = NSExpression(forConstantValue: UIColor(white: 0.85, alpha: 0.8))
                 buildingLayer.fillExtrusionOpacity = NSExpression(forConstantValue: 0.85)
                 
