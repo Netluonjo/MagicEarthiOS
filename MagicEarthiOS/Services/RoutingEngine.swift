@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import MapKit
 
 class RoutingEngine {
     static let shared = RoutingEngine()
@@ -551,5 +552,61 @@ class RoutingEngine {
         let loc1 = CLLocation(latitude: p1.latitude, longitude: p1.longitude)
         let loc2 = CLLocation(latitude: p2.latitude, longitude: p2.longitude)
         return loc1.distance(from: loc2)
+    }
+}
+
+// MARK: - Place Search Service (MKLocalSearch)
+class PlaceSearchService {
+    static let shared = PlaceSearchService()
+    private var activeSearch: MKLocalSearch?
+    
+    func search(query: String, near userLocation: CLLocationCoordinate2D?, completion: @escaping ([POIItem]) -> Void) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            completion([])
+            return
+        }
+        
+        activeSearch?.cancel()
+        
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = trimmed
+        if let center = userLocation {
+            request.region = MKCoordinateRegion(center: center, latitudinalMeters: 50000, longitudinalMeters: 50000)
+        }
+        
+        let search = MKLocalSearch(request: request)
+        activeSearch = search
+        search.start { response, error in
+            DispatchQueue.main.async {
+                guard let mapItems = response?.mapItems, error == nil else {
+                    completion([])
+                    return
+                }
+                
+                let originLoc = userLocation.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) }
+                let items: [POIItem] = mapItems.prefix(8).map { item in
+                    let coord = item.placemark.location?.coordinate ?? item.placemark.coordinate
+                    let title = item.name ?? item.placemark.title ?? trimmed
+                    let subtitleParts = [
+                        item.placemark.thoroughfare,
+                        item.placemark.subLocality,
+                        item.placemark.locality,
+                        item.placemark.administrativeArea
+                    ].compactMap { $0 }.filter { !$0.isEmpty }
+                    let subtitle = subtitleParts.isEmpty ? (item.placemark.title ?? "") : subtitleParts.joined(separator: ", ")
+                    let dist = originLoc.map { $0.distance(from: CLLocation(latitude: coord.latitude, longitude: coord.longitude)) } ?? 0
+                    
+                    return POIItem(
+                        title: title,
+                        category: item.pointOfInterestCategory?.rawValue ?? "",
+                        subtitle: subtitle,
+                        coordinate: coord,
+                        distanceMeters: dist
+                    )
+                }
+                completion(items)
+            }
+        }
     }
 }

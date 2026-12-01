@@ -43,8 +43,13 @@ struct MainContentView: View {
     @State private var showTrafficCameras: Bool = true
     @State private var showCommunityIncidents: Bool = true
     
-    // Search Text
+    // Search State
     @State private var searchText: String = ""
+    @State private var searchResults: [POIItem] = []
+    @State private var isSearching: Bool = false
+    @State private var hasSearched: Bool = false
+    @State private var searchWorkItem: DispatchWorkItem?
+    @State private var suppressNextSearch: Bool = false
     
     var body: some View {
         ZStack {
@@ -127,9 +132,31 @@ struct MainContentView: View {
                         TextField("Tìm kiếm điểm đến, địa chỉ, nhà ga...", text: $searchText)
                             .foregroundColor(.white)
                             .font(.system(size: 15))
+                            .submitLabel(.search)
+                            .autocorrectionDisabled(true)
+                            .onSubmit {
+                                performSearch(searchText)
+                            }
+                            .onChange(of: searchText) { newValue in
+                                if suppressNextSearch {
+                                    suppressNextSearch = false
+                                    return
+                                }
+                                scheduleSearch(newValue)
+                            }
                         
-                        if !searchText.isEmpty {
-                            Button(action: { searchText = "" }) {
+                        if isSearching {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .cyan))
+                                .scaleEffect(0.8)
+                        } else if !searchText.isEmpty {
+                            Button(action: {
+                                searchWorkItem?.cancel()
+                                searchText = ""
+                                searchResults = []
+                                hasSearched = false
+                                isSearching = false
+                            }) {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundColor(.gray)
                             }
@@ -139,6 +166,72 @@ struct MainContentView: View {
                     .background(Color(red: 0.1, green: 0.12, blue: 0.16).opacity(0.95))
                     .cornerRadius(16)
                     .shadow(color: Color.black.opacity(0.3), radius: 8, x: 0, y: 3)
+                    
+                    // Search Results Dropdown
+                    if !searchResults.isEmpty {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(searchResults) { item in
+                                    Button(action: {
+                                        selectSearchResult(item)
+                                    }) {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "mappin.circle.fill")
+                                                .font(.title3)
+                                                .foregroundColor(.cyan)
+                                            
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(item.title)
+                                                    .font(.system(size: 15, weight: .semibold))
+                                                    .foregroundColor(.white)
+                                                    .lineLimit(1)
+                                                if !item.subtitle.isEmpty {
+                                                    Text(item.subtitle)
+                                                        .font(.system(size: 12))
+                                                        .foregroundColor(.gray)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            
+                                            Spacer()
+                                            
+                                            if item.distanceMeters > 0 {
+                                                Text(formatDistance(item.distanceMeters))
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundColor(.cyan)
+                                            }
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(PlainButtonStyle())
+                                    
+                                    if item.id != searchResults.last?.id {
+                                        Divider()
+                                            .background(Color.white.opacity(0.08))
+                                            .padding(.leading, 44)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 260)
+                        .background(Color(red: 0.1, green: 0.12, blue: 0.16).opacity(0.97))
+                        .cornerRadius(16)
+                        .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: 4)
+                    } else if hasSearched && !isSearching && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        HStack {
+                            Image(systemName: "exclamationmark.magnifyingglass")
+                                .foregroundColor(.gray)
+                            Text("Không tìm thấy địa điểm phù hợp")
+                                .font(.system(size: 13))
+                                .foregroundColor(.gray)
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(Color(red: 0.1, green: 0.12, blue: 0.16).opacity(0.95))
+                        .cornerRadius(14)
+                    }
                     
                     // Modes Selector Bar
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -402,6 +495,60 @@ struct MainContentView: View {
     }
     
     // MARK: - Actions & Logic
+    private func scheduleSearch(_ query: String) {
+        searchWorkItem?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            searchResults = []
+            hasSearched = false
+            isSearching = false
+            return
+        }
+        
+        let workItem = DispatchWorkItem {
+            performSearch(trimmed)
+        }
+        searchWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
+    }
+    
+    private func performSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        
+        isSearching = true
+        PlaceSearchService.shared.search(query: trimmed, near: locationManager.userLocation?.coordinate) { results in
+            self.isSearching = false
+            self.hasSearched = true
+            self.searchResults = results
+        }
+    }
+    
+    private func selectSearchResult(_ item: POIItem) {
+        searchWorkItem?.cancel()
+        dismissKeyboard()
+        suppressNextSearch = true
+        searchText = item.title
+        searchResults = []
+        hasSearched = false
+        
+        destinationCoordinate = item.coordinate
+        destinationName = item.title
+        centerCoordinate = item.coordinate
+        recalculateCurrentRoute()
+    }
+    
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+    
+    private func formatDistance(_ meters: Double) -> String {
+        if meters >= 1000 {
+            return String(format: "%.1f km", meters / 1000.0)
+        }
+        return "\(Int(meters.rounded())) m"
+    }
+    
     private func handleMapTapped(at coordinate: CLLocationCoordinate2D) {
         self.destinationCoordinate = coordinate
         self.destinationName = String(format: "Tọa độ: %.4f, %.4f", coordinate.latitude, coordinate.longitude)

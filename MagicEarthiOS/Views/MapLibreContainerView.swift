@@ -30,6 +30,7 @@ struct MapLibreContainerView: UIViewRepresentable {
         
         // Setup gestures
         let tapGesture = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tapGesture.delegate = context.coordinator
         mapView.addGestureRecognizer(tapGesture)
         
         context.coordinator.mapView = mapView
@@ -54,7 +55,8 @@ struct MapLibreContainerView: UIViewRepresentable {
         
         // Recenter if requested
         if let center = centerCoordinate {
-            uiView.setCenter(center, animated: true)
+            uiView.userTrackingMode = .none
+            uiView.setCenter(center, zoomLevel: max(uiView.zoomLevel, 14.5), animated: true)
             DispatchQueue.main.async {
                 self.centerCoordinate = nil
             }
@@ -64,7 +66,7 @@ struct MapLibreContainerView: UIViewRepresentable {
         context.coordinator.updatePolylines(on: uiView)
     }
     
-    class Coordinator: NSObject, MLNMapViewDelegate {
+    class Coordinator: NSObject, MLNMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: MapLibreContainerView
         weak var mapView: MLNMapView?
         private var routePolyline: MLNPolyline?
@@ -72,6 +74,10 @@ struct MapLibreContainerView: UIViewRepresentable {
         
         init(_ parent: MapLibreContainerView) {
             self.parent = parent
+        }
+        
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            return true
         }
         
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
